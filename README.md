@@ -12,7 +12,27 @@
 - **撤销**：删除成功后弹出 6 秒 Toast，可「撤销」或「打开回收站」。
 - **侧栏「回收站」面板**：与原生「插件」「自动化任务」同族的独立管理面板。
 
-> 适用于 DSH `0.3.0-rc.2`（`engines.dsh: ^0.3.0-rc.2`）；在 Desktop profile 的 Web GUI 上设计与验证。尚未验证的矩阵见本文末尾。
+> 适用于 DSH `0.3.0-rc.2`（`engines.dsh: ^0.3.0-rc.2`）；在 Desktop profile 的 Web GUI 上设计与验证。真实 GUI 验收记录见 [`docs/GUI-ACCEPTANCE.md`](docs/GUI-ACCEPTANCE.md)。
+
+## 界面截图（真实 DSH Desktop）
+
+以下截图来自 2026-12-16 在 DSH `0.3.0-rc.2` Desktop 中对 **GitHub 安装版 v0.1.0** 的实机验收（Windows，1924×1234 窗口）。测试会话均在验收后清理；涉及验收前既有回收站条目的两处已做马赛克处理。完整截图与逐项结果见 [`docs/GUI-ACCEPTANCE.md`](docs/GUI-ACCEPTANCE.md)。
+
+| 会话菜单：删除会话 | 运行中会话：停止并删除 |
+|---|---|
+| ![会话菜单](docs/screenshots/01-session-menu.jpg) | ![运行中删除确认](docs/screenshots/04-delete-dialog-running.jpg) |
+
+| 删除成功 Toast（可撤销） | 回收站面板 |
+|---|---|
+| ![撤销 Toast](docs/screenshots/05-toast-undo.jpg) | ![回收站](docs/screenshots/07-recycle-bin.jpg) |
+
+| 工作区菜单：批量清理 | 批量选择（已选 2 项） |
+|---|---|
+| ![工作区菜单](docs/screenshots/10-workspace-menu.jpg) | ![批量选择](docs/screenshots/11-batch-select.jpg) |
+
+| 浅色主题：删除确认 | 浅色主题：回收站 |
+|---|---|
+| ![浅色删除弹窗](docs/screenshots/13-light-delete-dialog.jpg) | ![浅色回收站](docs/screenshots/15-light-recycle-bin.jpg) |
 
 ## 安装
 
@@ -128,8 +148,8 @@ git clone https://github.com/yysf-Fiee/dsh-session-delete.git
 ## 验证状态
 
 - 自动化测试（Node 24，纯 Node、无第三方测试框架）：`node test/host.test.mjs` **35/35**、`node test/client.test.mjs` **49/49**；Host 测试使用临时 `DSH_HOME`，不触碰真实会话。
-- 已在 DSH `0.3.0-rc.2` Desktop profile 安装，并用 `cordis_inspect` 确认 `main`、`sidebar.panellist`、`shell.overlay`、`contextMenu.icon` 四处注册 active。
-- 真实页面中的菜单顺序/观感、键盘与焦点、明暗主题、当前会话导航与工作区批量交互属于人工验收范围，详见 `docs/DETAIL.md` 的「验证范围」与 `CONTRACT.md`。
+- **GitHub 安装版**（`github:yysf-Fiee/dsh-session-delete#v0.1.0`）已在 DSH `0.3.0-rc.2` Desktop profile 中安装并验证：Host row active、`main` / `sidebar.panellist` / `shell.overlay` / `contextMenu.icon` 四处注册 active。
+- **真实 GUI 验收**（2026-12-16）：已实际点击验证会话菜单、空闲/当前/运行中删除弹窗、先停后删、6 秒撤销、回收站列表/恢复/彻底删除、清空弹窗、工作区批量选择与执行、Esc 关闭、明暗主题与当前会话导航；逐项结果与未覆盖项见 [`docs/GUI-ACCEPTANCE.md`](docs/GUI-ACCEPTANCE.md)。清空回收站的最终确认、批量部分失败/重试/撤销、子代理与定时任务清理等由 Host/组件测试覆盖，未在真实 GUI 中执行。
 
 ## 兼容性与限制
 
@@ -155,7 +175,7 @@ node test/client.test.mjs
 
 - Host 测试：临时 `DSH_HOME` + 假 ctx + 真实文件系统；不触碰真实 `~/.dsh`。
 - Client 测试：mock `window.__ModuleLoader__` 与 React/ReactDOM，验证注册、菜单 resolve、fetch/NDJSON、文案 key 完整性等。
-- 接口契约与实现细节：[`CONTRACT.md`](CONTRACT.md)、[`docs/DETAIL.md`](docs/DETAIL.md)；第三方署名：[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+- 接口契约与实现细节：[`CONTRACT.md`](CONTRACT.md)、[`docs/DETAIL.md`](docs/DETAIL.md)；真实 GUI 验收记录：[`docs/GUI-ACCEPTANCE.md`](docs/GUI-ACCEPTANCE.md)；第三方署名：[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 - 当前包名为 `@local/session-delete`（本地/个人插件习惯）；如需发布 npm 或避免与其他社区插件重名，建议改为自己的 scope（例如 `@yysf-fiee/dsh-session-delete`）并同步 `cordis.patch.yml` 与 `client.js` 的模块 id。
 
 ## 许可
