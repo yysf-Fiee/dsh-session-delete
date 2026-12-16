@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Session trash",
+    "description": "Adds recoverable deletion to the session list: deleted sessions go to a recycle bin for 7 days, where they can be restored, permanently deleted, or emptied; also supports cleaning up sessions per workspace.",
+    "detail": "docs/DETAIL.md"
+  }
+}

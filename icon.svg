@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none" role="img" aria-label="Session trash">
+  <defs>
+    <linearGradient id="st-bubble" x1="10" y1="8" x2="25" y2="28" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#67C7FE" />
+      <stop offset="1" stop-color="#3F77D8" />
+    </linearGradient>
+    <linearGradient id="st-back" x1="15" y1="4" x2="29" y2="16" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#B7DDFF" />
+      <stop offset="1" stop-color="#8FB4FF" />
+    </linearGradient>
+  </defs>
+  <!-- Pale trailing bubble: reads as "another conversation" without adding a second subject. -->
+  <rect x="14" y="4.6" width="16.8" height="11.4" rx="5" fill="url(#st-back)" opacity="0.62" />
+  <!-- Main conversation bubble with a tail at the lower left. -->
+  <rect x="5.4" y="8.4" width="24.6" height="17.8" rx="6.4" fill="url(#st-bubble)" />
+  <path d="M11.6 24.2H17L12.15 30.15C11.62 30.82 10.6 30.45 10.6 29.58V24.2Z" fill="#3F77D8" />
+  <!-- Native trash glyph: same proportions as the 16px DSH trash-outline icon. -->
+  <g stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12.85 14.85H23.15" stroke-width="1.9" />
+    <path d="M15.55 14.65V13.75C15.55 12.95 16.15 12.35 16.95 12.35H19.05C19.85 12.35 20.45 12.95 20.45 13.75V14.65" stroke-width="1.9" />
+    <path d="M13.9 15.75L14.5 21.95C14.56 22.65 15.1 23.15 15.8 23.15H20.2C20.9 23.15 21.44 22.65 21.5 21.95L22.1 15.75" stroke-width="1.9" />
+    <path d="M16.6 17.55V20.85" stroke-width="1.7" />
+    <path d="M19.4 17.55V20.85" stroke-width="1.7" />
+  </g>
+</svg>

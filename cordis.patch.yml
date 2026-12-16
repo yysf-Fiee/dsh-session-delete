@@ -1,0 +1,5 @@
+# Bundle layer: one Host row; the Client half is declared by package.json `dsh.client`.
+- insert:
+    - id: session-delete
+      name: '@local/session-delete'
+      config: {}

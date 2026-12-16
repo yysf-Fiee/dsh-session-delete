@@ -1,0 +1,24 @@
+# Dependencies / build output (the plugin has no runtime dependencies)
+node_modules/
+dist/
+coverage/
+
+# Logs and local environment
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.env
+.env.*
+!.env.example
+
+# Editor / OS noise
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+
+# Local DSH data or test scratch (never commit real sessions or credentials)
+.dsh/
+*.local

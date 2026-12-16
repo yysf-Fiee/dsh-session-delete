@@ -1,0 +1,65 @@
+{
+  "name": "@local/session-delete",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Delete DeepSeek Harness sessions with a 7-day recycle bin, native session menu and workspace batch cleanup.",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "cordis",
+    "session-management",
+    "recycle-bin"
+  ],
+  "author": "yysf-Fiee",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yysf-Fiee/dsh-session-delete.git"
+  },
+  "homepage": "https://github.com/yysf-Fiee/dsh-session-delete#readme",
+  "bugs": {
+    "url": "https://github.com/yysf-Fiee/dsh-session-delete/issues"
+  },
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "dsh": "^0.3.0-rc.2"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "host",
+    "client.js",
+    "cordis.patch.yml",
+    "locale",
+    "docs",
+    "icon.svg",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-client-ui-context-menu",
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-api-workspace-controller"
+      ]
+    }
+  }
+}
