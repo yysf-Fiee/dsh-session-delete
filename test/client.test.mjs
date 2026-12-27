@@ -84,11 +84,16 @@ const mod = definition.factory((name) => {
   requiredNames.push(name);
   if (name === 'react') return reactMock;
   if (name === 'react-dom') return reactDomMock;
+  if (name === '@deepseek-ai/dsh-client-ui-primitives/client') return {
+    Tooltip({ label, children }) {
+      return reactMock.createElement('span', { 'data-tooltip': label }, children);
+    },
+  };
   throw new Error('unexpected require: ' + name);
 });
 const hook = globalThis.__dshSessionDeleteTest;
 
-assert.deepEqual(requiredNames, ['react', 'react-dom'], 'factory may only require react and react-dom');
+assert.deepEqual(requiredNames, ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives/client']);
 assert.ok(hook, 'test hook must be exposed after factory()');
 
 /* ------------------------------------------------------------------ *
@@ -601,13 +606,18 @@ await test('workspace plan normalization and selection helpers', () => {
   assert.equal(plan.sessions[2].subagentsCount, 0);
 
   assert.deepEqual(hook.selectableIds(plan.sessions), ['s1', 's3']);
-  assert.deepEqual(hook.toggleSelection([], 's1', ['s1', 's3']), ['s1']);
-  assert.deepEqual(hook.toggleSelection(['s1'], 's1', ['s1', 's3']), []);
-  assert.deepEqual(hook.toggleSelection([], 's2', ['s1', 's3']), []);
-  assert.deepEqual(hook.computeSelectAll(['s1', 's3'], ['s1']), { allSelected: false, someSelected: true, count: 1 });
-  assert.deepEqual(hook.computeSelectAll(['s1', 's3'], ['s1', 's3']), { allSelected: true, someSelected: true, count: 2 });
-  assert.deepEqual(hook.computeSelectAll([], []), { allSelected: false, someSelected: false, count: 0 });
-  assert.deepEqual(hook.computeSelectAll(['s1'], ['other']), { allSelected: false, someSelected: false, count: 0 });
+  assert.deepEqual(hook.changeSelection([], 's1', ['s1', 's3'], true), ['s1']);
+  assert.deepEqual(hook.changeSelection(['s1'], 's1', ['s1', 's3'], false), []);
+  assert.deepEqual(hook.changeSelection([], 's2', ['s1', 's3'], true, 's1'), []);
+  assert.deepEqual(hook.changeSelection([], 's3', ['s1', 's3'], true, 'gone'), ['s3']);
+  assert.deepEqual(hook.computeSelectAll(['s1', 's3'], ['s1']), { allSelected: false, ids: ['s1'] });
+  assert.deepEqual(hook.computeSelectAll(['s1', 's3'], ['s3', 's1']), { allSelected: true, ids: ['s1', 's3'] });
+  assert.deepEqual(hook.computeSelectAll([], []), { allSelected: false, ids: [] });
+  assert.deepEqual(hook.computeSelectAll(['s1'], ['other']), { allSelected: false, ids: [] });
+  assert.throws(() => hook.normalizeWorkspacePlan({ sessions: [{ sessionId: ' ' }] }), /Invalid workspace plan/);
+  assert.throws(() => hook.normalizeWorkspacePlan({ sessions: [
+    { sessionId: 's1', canDelete: true }, { sessionId: 's1', canDelete: false },
+  ] }), /Invalid workspace plan/);
 
   assert.deepEqual(hook.normalizeWorkspacePlan(undefined, {}), { workspace: null, sessions: [] });
 });
@@ -2191,10 +2201,11 @@ function clickText(root, tag, text, within) {
   return hits[0];
 }
 
-function toggleCheckbox(node) {
+function toggleCheckbox(node, shiftKey = false) {
   if (node.props.disabled === true) throw new Error('checkbox is disabled');
   if (typeof node.props.onChange !== 'function') throw new Error('checkbox has no onChange');
-  node.props.onChange({ target: node, currentTarget: node });
+  const input = { checked: !node.props.checked };
+  node.props.onChange({ target: input, currentTarget: input, nativeEvent: { shiftKey } });
 }
 
 function pressKey(doc, key, options = {}) {
@@ -2567,6 +2578,77 @@ await test('render: blocker disables confirm; plan failure shows alert and retry
   } finally {
     r2.renderer.unmount();
     r2.env.cleanup();
+    if (previousFetch === undefined) delete globalThis.fetch; else globalThis.fetch = previousFetch;
+  }
+});
+
+await test('render: checkboxes, Shift ranges and submitted IDs share one workspace scope', async () => {
+  const previousFetch = globalThis.fetch;
+  const sessions = ['a', 'denied', 'b', 'c', 'd'].map(sessionId => ({
+    sessionId, title: 'Same title', canDelete: sessionId !== 'denied', archived: sessionId === 'b',
+  }));
+  const captured = captureFetch(({ body }) => {
+    if (body.op === 'listTrash') return makeResponse({ body: { ok: true, value: { batches: [] } } });
+    if (body.op === 'workspacePlan') return makeResponse({ body: { ok: true, value: { sessions } } });
+    if (body.op === 'deleteBatch') return makeStreamResponse({ chunks: body.sessionIds.map(sessionId =>
+      JSON.stringify({ type: 'item', sessionId, ok: true, batchId: 'trash-' + sessionId }) + '\n') });
+    throw new Error('unexpected op ' + body.op);
+  });
+  globalThis.fetch = captured.fetchImpl;
+  const r = setupRenderEnv();
+  const dialog = () => hostOne(r.renderer.root, n => n.props.role === 'dialog');
+  const boxes = () => hostAll(dialog(), n => n.tagName === 'INPUT' && n.props.type === 'checkbox');
+  const checkedIds = () => sessions.filter((_, i) => boxes()[i].props.checked).map(s => s.sessionId);
+  const runs = () => captured.calls.filter(call => call.body.op === 'deleteBatch');
+  const open = async () => {
+    getMenu(r.env.state, 'session-delete.workspace-cleanup').resolve({ workspaceId: 'w1' })[0].run();
+    await r.renderer.flush();
+  };
+  const pick = async (i, shift = false) => {
+    toggleCheckbox(boxes()[i], shift);
+    await r.renderer.flush();
+  };
+  try {
+    r.renderer.render();
+    await r.renderer.flush();
+    await open();
+    assert.ok(hostText(dialog()).includes('已选 0 项 · 可选 4 项'));
+    assert.ok(hostOne(dialog(), n => n.props['data-tooltip'] === tZh('batch.rangeHint')));
+    assert.equal(boxes()[1].props.onChange, undefined);
+    assert.ok(hostAll(dialog(), n => ['INPUT', 'LABEL', 'LI'].includes(n.tagName)).every(n => !n.props.onClick));
+    await pick(0);
+    assert.deepEqual(checkedIds(), ['a']);
+    await pick(3, true);
+    assert.deepEqual(checkedIds(), ['a', 'b', 'c']);
+    await pick(3, true);
+    assert.deepEqual(checkedIds(), []);
+    await pick(4);
+    clickText(dialog(), 'BUTTON', '取消');
+    await r.renderer.flush();
+    assert.equal(runs().length, 0);
+    await open();
+    await pick(0, true);
+    assert.deepEqual(checkedIds(), ['a']);
+    clickText(dialog(), 'BUTTON', '全选');
+    await r.renderer.flush();
+    assert.deepEqual(checkedIds(), ['a', 'b', 'c', 'd']);
+    clickText(dialog(), 'BUTTON', '取消全选');
+    await r.renderer.flush();
+    assert.deepEqual(checkedIds(), []);
+    await pick(4, true);
+    assert.deepEqual(checkedIds(), ['d']);
+    await pick(0, true);
+    await pick(3);
+    const ids = checkedIds();
+    assert.deepEqual(ids, ['a', 'b', 'd']);
+    assert.ok(hostText(dialog()).includes('已选 3 项 · 可选 4 项'));
+    assert.equal(runs().length, 0);
+    clickText(dialog(), 'BUTTON', '移入回收站（3）');
+    await r.renderer.flush();
+    assert.deepEqual(runs().map(call => call.body.sessionIds), [ids]);
+  } finally {
+    r.renderer.unmount();
+    r.env.cleanup();
     if (previousFetch === undefined) delete globalThis.fetch; else globalThis.fetch = previousFetch;
   }
 });

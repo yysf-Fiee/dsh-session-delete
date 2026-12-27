@@ -9,7 +9,7 @@
  *  - sidebar.panellist: "回收站" nav row (id "session-delete", order 30)
  *  - locale: namespace "sessionDelete" (zh key baseline, complete en)
  *
- * Zero third-party dependencies; only require('react') and require('react-dom').
+ * Zero third-party dependencies; use the shell's Tooltip when available.
  *
  * Modal / Button / Toast markup, CSS values and focus behavior are adapted from
  * DSH 0.3.0-rc.2 `dsh-client-ui-primitives` (MIT), with `dsh-sd-` prefixed class names;
@@ -21,6 +21,9 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const ReactDOM = require('react-dom');
+    let Tooltip;
+    try { Tooltip = require('@deepseek-ai/dsh-client-ui-primitives/client').Tooltip; }
+    catch { /* Older shells still show the scope and expose the hint via aria-label. */ }
     const h = React.createElement;
     const useIsoLayoutEffect = typeof React.useLayoutEffect === 'function' ? React.useLayoutEffect : React.useEffect;
 
@@ -147,6 +150,8 @@ window.__ModuleLoader__.load({
       'batch.selectAll': '全选',
       'batch.clearAll': '取消全选',
       'batch.selected': '已选 {n} 项',
+      'batch.scope': '可选 {n} 项',
+      'batch.rangeHint': '全选范围为本列表所有可选会话（含已归档）。按住 Shift 单击复选框可连续勾选或取消勾选。',
       'batch.selectLabel': '选择要移入回收站的会话',
       'batch.running': '运行中',
       'batch.archived': '已归档',
@@ -310,6 +315,8 @@ window.__ModuleLoader__.load({
       'batch.selectAll': 'Select all',
       'batch.clearAll': 'Clear selection',
       'batch.selected': '{n} selected',
+      'batch.scope': '{n} selectable',
+      'batch.rangeHint': 'Select all covers every eligible session listed here, including archived sessions. Shift-click a checkbox to check or uncheck a range.',
       'batch.selectLabel': 'Choose sessions to move to the recycle bin',
       'batch.running': 'Running',
       'batch.archived': 'Archived',
@@ -581,8 +588,12 @@ window.__ModuleLoader__.load({
       const list = Array.isArray(raw.sessions) ? raw.sessions : [];
       const titleMap = titles && typeof titles === 'object' ? titles : {};
       const sessions = [];
+      const seen = new Set();
       for (const item of list) {
         if (!item || typeof item !== 'object' || typeof item.sessionId !== 'string') continue;
+        // A duplicate could give the same checkbox key conflicting permissions.
+        if (!item.sessionId.trim() || seen.has(item.sessionId)) throw new Error('Invalid workspace plan');
+        seen.add(item.sessionId);
         const requestTitle = typeof item.title === 'string' && item.title !== '' ? item.title : '';
         sessions.push({
           sessionId: item.sessionId,
@@ -613,25 +624,25 @@ window.__ModuleLoader__.load({
       return ids;
     }
 
-    function toggleSelection(selected, id, selectable) {
+    function changeSelection(selected, id, selectable, checked, anchor) {
       const set = new Set(Array.isArray(selected) ? selected : []);
-      if (!Array.isArray(selectable) || selectable.indexOf(id) === -1) return Array.from(set);
-      if (set.has(id)) set.delete(id);
-      else set.add(id);
+      const end = selectable.indexOf(id);
+      if (end === -1) return Array.from(set);
+      const start = selectable.includes(anchor) ? selectable.indexOf(anchor) : end;
+      for (let i = Math.min(start, end); i <= Math.max(start, end); i += 1) {
+        if (checked) set.add(selectable[i]);
+        else set.delete(selectable[i]);
+      }
       return Array.from(set);
     }
 
     function computeSelectAll(selectable, selected) {
       const list = Array.isArray(selectable) ? selectable : [];
       const set = new Set(Array.isArray(selected) ? selected : []);
-      let count = 0;
-      for (const id of list) {
-        if (set.has(id)) count += 1;
-      }
+      const ids = list.filter(function (id) { return set.has(id); });
       return {
-        allSelected: list.length > 0 && count === list.length,
-        someSelected: count > 0,
-        count,
+        allSelected: list.length > 0 && ids.length === list.length,
+        ids,
       };
     }
 
@@ -2216,6 +2227,7 @@ window.__ModuleLoader__.load({
         const pairSelected = React.useState([]);
         const selected = pairSelected[0];
         const setSelected = pairSelected[1];
+        const anchorRef = React.useRef(null);
         const pairOutcomes = React.useState({});
         const outcomes = pairOutcomes[0];
         const setOutcomes = pairOutcomes[1];
@@ -2246,6 +2258,7 @@ window.__ModuleLoader__.load({
           api.workspacePlan({ workspaceId: request.workspaceId, titles }).then(function (value) {
             if (!alive) return;
             const nextPlan = normalizeWorkspacePlan(value, titles);
+            anchorRef.current = null;
             outcomesRef.current = {};
             currentIdsRef.current = new Set();
             setOutcomes({});
@@ -2390,21 +2403,26 @@ window.__ModuleLoader__.load({
 
         const selectable = plan ? selectableIds(plan.sessions) : [];
         const selectAllState = computeSelectAll(selectable, selected);
-        const selectedCount = selectAllState.count;
+        const selectedIds = selectAllState.ids;
+        const selectedCount = selectedIds.length;
 
-        const toggle = function (sessionId) {
-          if (phase !== 'select') return;
-          setSelected(function (prev) { return toggleSelection(prev, sessionId, selectable); });
+        const change = function (sessionId, event) {
+          if (phase !== 'select' || !selectable.includes(sessionId)) return;
+          // React dispatches checkbox changes from native clicks. Never also toggle on the label/click.
+          const checked = event.currentTarget.checked;
+          const anchor = event.nativeEvent?.shiftKey ? anchorRef.current : null;
+          if (anchor === null) anchorRef.current = sessionId;
+          setSelected(function (prev) { return changeSelection(prev, sessionId, selectable, checked, anchor); });
         };
         const toggleAll = function () {
           if (phase !== 'select') return;
+          anchorRef.current = null;
           setSelected(selectAllState.allSelected ? [] : selectable.slice());
         };
         const confirmBatch = function () {
           if (phase !== 'select' || !plan) return;
-          const ids = selectable.filter(function (id) { return selected.indexOf(id) !== -1; });
-          if (ids.length === 0) return;
-          runBatch(ids);
+          if (selectedCount === 0) return;
+          runBatch(selectedIds);
         };
         const retryFailed = function () {
           if (phase !== 'partial' || !plan) return;
@@ -2468,7 +2486,7 @@ window.__ModuleLoader__.load({
                 t('batch.item.failed', { message: describeError(t, outcome.error, null) })));
             }
           }
-          const checked = checking ? selected.indexOf(session.sessionId) !== -1 : outcome !== undefined;
+          const checked = checking ? selectedIds.includes(session.sessionId) : outcome !== undefined;
           return h('li', {
             key: session.sessionId,
             className: 'dsh-sd-batch-row' + (session.canDelete === false ? ' dsh-sd-batch-row-deny' : ''),
@@ -2481,7 +2499,7 @@ window.__ModuleLoader__.load({
                 disabled: !checking || session.canDelete === false,
                 readOnly: !checking,
                 'aria-describedby': denyText !== '' ? 'dsh-sd-deny-' + index : undefined,
-                onChange: checking ? function () { toggle(session.sessionId); } : undefined,
+                onChange: checking && session.canDelete ? function (event) { change(session.sessionId, event); } : undefined,
               }),
               h('span', { className: 'dsh-sd-batch-main' },
                 h('span', { className: 'dsh-sd-batch-title' },
@@ -2524,10 +2542,16 @@ window.__ModuleLoader__.load({
               return outcomes[session.sessionId] !== undefined || runIds.indexOf(session.sessionId) !== -1;
             });
           if (showSelection) {
+            const action = selectAllState.allSelected ? t('batch.clearAll') : t('batch.selectAll');
+            const hint = t('batch.rangeHint');
+            const button = h('button', {
+              type: 'button', className: 'dsh-sd-btn dsh-sd-btn-sm dsh-sd-ghost',
+              disabled: selectable.length === 0, onClick: toggleAll, 'aria-label': Tooltip ? action : action + ' · ' + hint,
+            }, action);
             body.push(h('div', { key: 'toolbar', className: 'dsh-sd-batch-toolbar' },
-              h('span', { className: 'dsh-sd-batch-count' }, t('batch.selected', { n: selectedCount })),
-              h(SdButton, { size: 'sm', variant: 'ghost', disabled: selectable.length === 0, onClick: toggleAll },
-                selectAllState.allSelected ? t('batch.clearAll') : t('batch.selectAll')),
+              h('span', { className: 'dsh-sd-batch-count', 'aria-live': 'polite' },
+                t('batch.selected', { n: selectedCount }) + ' · ' + t('batch.scope', { n: selectable.length })),
+              Tooltip ? h(Tooltip, { label: hint, side: 'bottom', portal: true, delayMs: 500 }, button) : button,
             ));
             if (plan.sessions.length === 0) {
               body.push(h('p', { key: 'empty', className: 'dsh-sd-note' }, t('batch.empty')));
@@ -2535,7 +2559,7 @@ window.__ModuleLoader__.load({
               body.push(h('ul', { key: 'list', className: 'dsh-sd-batch-list', 'aria-label': t('batch.selectLabel') },
                 plan.sessions.map(renderRow)));
             }
-            const selectedHasCurrent = selected.some(function (id) { return isCurrentSession(id); });
+            const selectedHasCurrent = selectedIds.some(function (id) { return isCurrentSession(id); });
             if (selectedHasCurrent) {
               body.push(h('p', { key: 'current', className: 'dsh-sd-note dsh-sd-batch-note' }, t('batch.currentNote')));
             }
@@ -2962,7 +2986,7 @@ window.__ModuleLoader__.load({
       collectTitles,
       normalizeTarget,
       selectableIds,
-      toggleSelection,
+      changeSelection,
       computeSelectAll,
       buildActivityItems,
       buildDeleteDialogModel,
