@@ -9,7 +9,7 @@
  *  - sidebar.panellist: "回收站" nav row (id "session-delete", order 30)
  *  - locale: namespace "sessionDelete" (zh key baseline, complete en)
  *
- * Zero third-party dependencies; only require('react') and require('react-dom').
+ * Zero third-party dependencies; use the shell's Tooltip when available.
  *
  * Modal / Button / Toast markup, CSS values and focus behavior are adapted from
  * DSH 0.3.0-rc.2 `dsh-client-ui-primitives` (MIT), with `dsh-sd-` prefixed class names;
@@ -21,7 +21,29 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const ReactDOM = require('react-dom');
+    let Tooltip;
+    try { Tooltip = require('@deepseek-ai/dsh-client-ui-primitives/client').Tooltip; }
+    catch { /* Older shells still show the scope and expose the hint via aria-label. */ }
     const h = React.createElement;
+    // The selection controls predate the React overlay. Forward only Tooltip's
+    // anchor events to these owned elements, without a second root or wrappers.
+    const SelectionAnchor = React.forwardRef(function SelectionAnchor(props, ref) {
+      const el = props.element;
+      React.useLayoutEffect(() => {
+        const attach = node => {
+          if (typeof ref === 'function') ref(node);
+          else if (ref) ref.current = node;
+        };
+        attach(el);
+        const events = ['PointerEnter','PointerLeave','PointerDown','Click','Focus','Blur'];
+        for (const name of events) el.addEventListener(name.toLowerCase(), props['on'+name]);
+        return () => {
+          for (const name of events) el.removeEventListener(name.toLowerCase(), props['on'+name]);
+          attach(null);
+        };
+      }, [el, props, ref]);
+      return props.children || null;
+    });
     const useIsoLayoutEffect = typeof React.useLayoutEffect === 'function' ? React.useLayoutEffect : React.useEffect;
 
     const NS = 'sessionDelete';
@@ -921,6 +943,27 @@ window.__ModuleLoader__.load({
      * ------------------------------------------------------------------ */
 
     const CSS = `
+.dsh-sd-inline-header { position:relative; }
+.dsh-sd-inline-header > :not(.dsh-sd-multi-bar) { visibility:hidden!important; pointer-events:none!important; }
+.dsh-sd-multi-bar { position:absolute; inset:0; display:flex; align-items:center; flex-wrap:nowrap; gap:3px; padding:0 6px 0 12px; color:var(--dsw-alias-label-primary); font-size:12px; white-space:nowrap; overflow-x:auto; }
+.dsh-sd-multi-bar button { padding:0 4px; flex:none; order:1; }
+.dsh-sd-multi-bar strong { margin-left:3px; font-weight:500; }
+.dsh-sd-multi-note { color:var(--dsw-alias-label-secondary); overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.dsh-sd-multi-bar button:first-of-type { margin-left:auto; }
+.dsh-sd-multi-list [data-sd-pick] { cursor:pointer; user-select:none; }
+.dsh-sd-multi-list input[data-sd-workspace] { flex:none; margin:0 6px 0 0; cursor:pointer; }
+.dsh-sd-multi-list input[data-sd-workspace]:disabled { cursor:default; opacity:.45; }
+.dsh-sd-multi-list [data-sd-pick] > :first-child { position:relative; }
+.dsh-sd-multi-list [data-sd-pick] > :first-child > :not(.dsh-sd-checkbox) { visibility:hidden; }
+.dsh-sd-multi-list input[data-sd-check] { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); pointer-events:none; }
+.dsh-sd-multi-toggle { display:inline-flex; align-items:center; justify-content:center; flex:none; width:28px; height:28px; padding:0; border:0; border-radius:var(--dsw-radius-sm,8px); background:transparent; color:var(--dsw-alias-label-secondary); cursor:pointer; }
+.dsh-sd-multi-toggle:hover,.dsh-sd-multi-toggle[aria-pressed=true] { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary); }
+.dsh-sd-multi-list [data-sd-pick=yes] { background:var(--dsw-alias-interactive-bg-hover); }
+.dsh-sd-multi-list [data-sd-pick] [class*=rowActions] { display:none!important; }
+.dsh-sd-multi-bar input.dsh-sd-checkbox { margin-right:4px; }
+.dsh-sd-checkbox:indeterminate { background:var(--dsw-alias-button-primary-fill); }
+.dsh-sd-checkbox:indeterminate::after { content:''; position:absolute; inset:7px 4px; background:var(--dsw-alias-label-primary-foreground); }
+
 .dsh-sd-sr { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
 
 /* Modal chrome — values copied from DSH 0.3.0-rc.2 Modal.module.css */
@@ -1630,6 +1673,7 @@ window.__ModuleLoader__.load({
       let toastTimer = null;
       let undoInFlight = false;
       const dialogStore = createStore(null);
+      const selectionTips = createStore([]);
       const toastStore = createStore(null);
       const trashRevision = createStore(0);
 
@@ -1870,6 +1914,7 @@ window.__ModuleLoader__.load({
             workspaceId: request.workspaceId,
             workspaceTitle: typeof request.workspaceTitle === 'string' ? request.workspaceTitle : '',
             path: typeof request.path === 'string' ? request.path : '',
+            initialIds: Array.isArray(request.initialIds) ? [...new Set(request.initialIds)] : [],
             trigger: activeElement(),
           },
         });
@@ -2243,13 +2288,31 @@ window.__ModuleLoader__.load({
           setPhase('loading');
           setPlanError(null);
           const titles = collectSessionTitles();
-          api.workspacePlan({ workspaceId: request.workspaceId, titles }).then(function (value) {
+          const loadPlan = async () => {
+            if (!request.initialIds?.length)
+              return api.workspacePlan({ workspaceId: request.workspaceId, titles });
+            const sessions = [];
+            for (let i = 0; i < request.initialIds.length && alive; i += 5) {
+              const batch = await Promise.all(
+                request.initialIds.slice(i, i + 5).map(async (sessionId) => {
+                  const entry = await api.plan({ sessionId, displayTitle: titles[sessionId] });
+                  if (entry.sessionId !== sessionId || typeof entry.canDelete !== 'boolean')
+                    throw new Error('Invalid session plan');
+                  return { ...entry, subagentsCount: entry.subagents?.count || 0 };
+                }),
+              );
+              sessions.push(...batch);
+            }
+            return { sessions };
+          };
+          loadPlan().then(function (value) {
             if (!alive) return;
             const nextPlan = normalizeWorkspacePlan(value, titles);
             outcomesRef.current = {};
             currentIdsRef.current = new Set();
             setOutcomes({});
-            setSelected([]);
+            const allowed = new Set(selectableIds(nextPlan.sessions));
+            setSelected((request.initialIds || []).filter(id => allowed.has(id)));
             setRunIds([]);
             setProgress({ done: 0, total: 0 });
             setRunError(null);
@@ -2442,7 +2505,7 @@ window.__ModuleLoader__.load({
           || (plan && plan.workspace && typeof plan.workspace.title === 'string' ? plan.workspace.title : '')
           || request.workspaceId || '';
         const body = [];
-        if (workspaceLabel !== '') {
+        if (workspaceLabel !== '' && !request.initialIds?.length) {
           body.push(h('p', { key: 'ws', className: 'dsh-sd-batch-ws' }, t('batch.workspace', { workspace: workspaceLabel })));
         }
 
@@ -2558,7 +2621,7 @@ window.__ModuleLoader__.load({
         }
 
         return h(SdModal, {
-          title: t('batch.title'),
+          title: request.initialIds?.length ? (isEnglishLocale()?'Delete selected sessions':'删除所选会话') : t('batch.title'),
           description: t('batch.desc'),
           children: body,
           footer,
@@ -2574,8 +2637,28 @@ window.__ModuleLoader__.load({
         const t = wrapT(props && props.t ? props.t : tBound);
         const currentDialog = useObservable(dialogStore);
         const currentToast = useObservable(toastStore);
-        if (currentDialog === null && currentToast === null) return null;
-        const children = [];
+        const tips = useObservable(selectionTips);
+        const tip = ([element, label], nested) =>
+          h(
+            Tooltip,
+            {
+              key: element.dataset.groupKey || element.tagName,
+              label,
+              side: 'bottom',
+              delayMs: 500,
+              portal: true,
+            },
+            h(SelectionAnchor, { element }, nested),
+          );
+        const children =
+          Tooltip && tips.length
+            ? [
+                tip(
+                  tips[0],
+                  tips.slice(1).map((item) => tip(item)),
+                ),
+              ]
+            : [];
         if (currentDialog !== null) {
           let node = null;
           if (currentDialog.type === 'delete') node = h(DeleteDialog, { key: 'delete-' + currentDialog.seq, dialog: currentDialog, t });
@@ -2848,6 +2931,508 @@ window.__ModuleLoader__.load({
         });
       }, 'session-delete: session menu');
 
+      // Keep selection local to this sidebar. Never dispatch a
+      // mutation on selection; deletion is handled by the existing plan dialog.
+      ctx.effect(function () {
+        if (
+          typeof document === 'undefined' ||
+          !document.querySelector ||
+          typeof MutationObserver === 'undefined'
+        )
+          return;
+        const ws = ctx.get?.('workspaces');
+        if (!ws?.list?.subscribe || !ctx.sessions?.list?.subscribe || typeof ws.archiveSession !== 'function')
+          return;
+        const sel = '[data-sidebar-list-area] [role=treeitem][data-row-key^="session:"]';
+        const key = (row) => row.dataset.rowKey.slice(8);
+        const can = (id) => permissionSource(id)?.getSnapshot() !== false;
+        const rows = () =>
+          Array.from(document.querySelectorAll(sel)).filter((r) => r.getClientRects().length);
+        let selecting = false,
+          anchor = null,
+          selected = new Set(),
+          busy = false,
+          message = '';
+        const tr = (zh, en) => (isEnglishLocale() ? en : zh);
+        function showTips(next) {
+          const previous = selectionTips.getSnapshot();
+          if (
+            previous.length !== next.length ||
+            next.some(([el, label], i) => el !== previous[i][0] || label !== previous[i][1])
+          )
+            selectionTips.set(next);
+        }
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'dsh-sd-multi-toggle';
+        toggle.innerHTML =
+          '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="15" height="15" rx="3.5"/><path d="m6 10 3 3 5-6"/></svg>';
+        const searchOpen = () =>
+          document.querySelector('[data-sidebar-workspace-header] input[type="text"]')?.tabIndex === 0;
+        toggle.onclick = () => {
+          if (busy || searchOpen() || dialogStore.getSnapshot()) return;
+          if (selecting) {
+            exit();
+            return;
+          }
+          const eligible = rows().filter((r) => can(key(r)));
+          const row = eligible.find((r) => r.getAttribute('aria-selected') === 'true') || eligible[0];
+          selecting = true;
+          anchor = row ? key(row) : null;
+          paint();
+        };
+        function mountToggle() {
+          const header = document.querySelector('[data-sidebar-workspace-header]');
+          const search = header?.querySelector('input[type="text"]');
+          const slot = Array.from(header?.children || []).find((el) => el.contains(search));
+          if (!slot || searchOpen()) {
+            toggle.remove();
+            showTips([]);
+            return;
+          }
+          if (slot.nextElementSibling !== toggle) slot.after(toggle);
+          toggle.disabled = busy;
+          const label = selecting ? tr('退出多选', 'Exit selection') : tr('多选会话', 'Select sessions');
+          toggle.setAttribute('aria-label', label);
+          toggle.setAttribute('aria-pressed', String(!!selecting));
+          if (!selecting) showTips([[toggle, label]]);
+        }
+        const bar = document.createElement('div');
+        bar.className = 'dsh-sd-multi-bar';
+        bar.setAttribute('role', 'group');
+        bar.setAttribute('aria-label', tr('会话多选', 'Select sessions'));
+        const instructions = () =>
+          tr(
+            'Ctrl 单击切换选择，Shift 单击连续选择，Esc 退出',
+            'Ctrl-click to toggle, Shift-click for range, Esc to exit',
+          );
+        const all = document.createElement('input');
+        all.type = 'checkbox';
+        all.className = 'dsh-sd-checkbox';
+        const count = document.createElement('strong');
+        count.setAttribute('aria-live', 'polite');
+        bar.append(all, count);
+        function button(label, fn, danger) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.textContent = label;
+          b.className = 'dsh-sd-btn dsh-sd-btn-sm dsh-sd-ghost' + (danger ? ' dsh-sd-btn-danger' : '');
+          b.onclick = fn;
+          bar.append(b);
+          return b;
+        }
+        // Both views page or unmount rows. Search results, unlike regular rows,
+        // have no stable session key: never fall back to the full catalog there.
+        const searching = () =>
+          !!document.querySelector('[data-sidebar-workspace-header] input[type="text"]')?.value.trim();
+        function members() {
+          const eligible = new Set();
+          if (searching() || !document.querySelector('[data-sidebar-list-area] [role=tree]')) return eligible;
+          const archived = new Set(ws.list.getSnapshot().archivedSessionIds);
+          const { ids, byId } = ctx.sessions.list.getSnapshot();
+          let filter = 'default';
+          try {
+            filter = JSON.parse(localStorage.getItem('dsh.workspace.view.v5'))?.archivedFilter || 'default';
+          } catch {
+            return eligible;
+          }
+          for (const id of ids) {
+            const item = byId[id];
+            if (!item || item.blank || item.origin === 'subagent' || item.origin === 'side') continue;
+            if (filter === 'only' ? !archived.has(id) : filter !== 'show' && archived.has(id)) continue;
+            if (can(id)) eligible.add(id);
+          }
+          return eligible;
+        }
+        const groupSelector = '[data-sidebar-list-area] [role=treeitem][data-row-key^="workspace:"]';
+        function workspaceGroups(scope) {
+          const items = ws.list.getSnapshot().items;
+          const groups = new Map();
+          if (!Array.isArray(items)) return groups;
+          const rest = new Set(scope);
+          for (const item of items) {
+            if (!item.workspaceId || !Array.isArray(item.sessionIds)) return new Map();
+            const matches = new Set();
+            for (const id of item.sessionIds) {
+              rest.delete(id);
+              if (scope.has(id)) matches.add(id);
+            }
+            groups.set(item.workspaceId, matches);
+          }
+          groups.set('', rest);
+          return groups;
+        }
+        function paintWorkspaces(scope) {
+          const tips = [];
+          const groups = selecting ? workspaceGroups(scope) : new Map();
+          const keep = new Set();
+          if (selecting)
+            for (const row of document.querySelectorAll(groupSelector)) {
+              const group = row.dataset.rowKey.slice(10);
+              const ids = groups.get(group);
+              if (!ids) continue;
+              let box = row.querySelector('[data-sd-workspace]');
+              if (!box) {
+                box = document.createElement('input');
+                box.type = 'checkbox';
+                box.dataset.sdWorkspace = '';
+                box.className = 'dsh-sd-checkbox';
+                box.onclick = box.onmousedown = box.onpointerdown = (e) => e.stopPropagation();
+                box.onkeydown = (e) => {
+                  if (e.key === ' ' || e.key === 'Enter') {
+                    e.stopPropagation();
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      if (!e.repeat) box.click();
+                    }
+                  }
+                };
+                box.onchange = () => {
+                  if (
+                    !selecting ||
+                    busy ||
+                    dialogStore.getSnapshot() ||
+                    !row.matches(groupSelector) ||
+                    box.dataset.groupKey !== row.dataset.rowKey
+                  ) {
+                    paint();
+                    return;
+                  }
+                  const current = workspaceGroups(members()).get(row.dataset.rowKey.slice(10));
+                  if (current)
+                    for (const id of current) {
+                      if (box.checked) selected.add(id);
+                      else selected.delete(id);
+                    }
+                  anchor = null;
+                  message = '';
+                  paint();
+                };
+                row.prepend(box);
+              }
+              keep.add(box);
+              box.dataset.groupKey = row.dataset.rowKey;
+              let n = 0;
+              for (const id of ids) if (selected.has(id)) n++;
+              box.disabled = busy || !ids.size;
+              box.checked = !!ids.size && n === ids.size;
+              box.indeterminate = n > 0 && n < ids.size;
+              const label = box.checked
+                ? tr(`取消选择此工作区的 ${n} 个会话`, `Deselect ${n} sessions in this workspace`)
+                : tr(
+                    `全选此工作区的 ${ids.size} 个会话（含未展开项）`,
+                    `Select all ${ids.size} sessions in this workspace, including collapsed rows`,
+                  );
+              box.setAttribute('aria-label', label);
+              tips.push([box, label]);
+            }
+          for (const box of document.querySelectorAll('[data-sd-workspace]'))
+            if (!keep.has(box)) box.remove();
+          return tips;
+        }
+        all.onchange = () => {
+          if (!selecting || busy || dialogStore.getSnapshot()) {
+            paint();
+            return;
+          }
+          selected = all.checked ? members() : new Set();
+          anchor = null;
+          message = '';
+          paint();
+        };
+        const selectedIds = () => {
+          const scope = members();
+          return [...selected].filter((id) => scope.has(id));
+        };
+        const archive = button(tr('归档', 'Archive'), async () => {
+          const ids = selectedIds().filter((id) => !ws.list.getSnapshot().archivedSessionIds.includes(id));
+          if (
+            !ids.length ||
+            busy ||
+            dialogStore.getSnapshot() ||
+            !window.confirm(
+              tr(
+                `归档所选的 ${ids.length} 个未归档会话？运行中的会话将跳过。`,
+                `Archive ${ids.length} sessions? Active sessions will be skipped.`,
+              ),
+            )
+          )
+            return;
+          busy = true;
+          message = tr('归档中…', 'Archiving…');
+          paint();
+          let failures = 0;
+          try {
+            for (const id of ids) {
+              if (disposed) break;
+              try {
+                if (!can(id)) throw Error();
+                await ws.archiveSession(id, { stopActivity: false });
+                selected.delete(id);
+              } catch {
+                failures++;
+              }
+            }
+          } finally {
+            busy = false;
+            if (!failures) exit();
+            else {
+              message = tr(
+                `${failures} 项未归档，请检查活动任务或权限`,
+                `${failures} not archived. Check activity or access.`,
+              );
+              paint();
+            }
+          }
+        });
+        const del = button(
+          tr('删除', 'Delete'),
+          () => {
+            const initialIds = selectedIds();
+            if (!initialIds.length || busy || dialogStore.getSnapshot()) return;
+            openBatchDialog({
+              workspaceId: 'sidebar-selection',
+              workspaceTitle: tr('侧栏所选会话', 'Selected sessions'),
+              initialIds,
+            });
+          },
+          true,
+        );
+        const cancel = button(tr('取消', 'Cancel'), () => exit());
+        const note = document.createElement('span');
+        note.className = 'dsh-sd-multi-note';
+        note.setAttribute('role', 'status');
+        bar.append(note);
+        let mountedHeader = null;
+        function exit() {
+          const restore = bar.contains?.(document.activeElement);
+          selecting = false;
+          anchor = null;
+          message = '';
+          selected.clear();
+          paint();
+          if (restore && !disposed && !searchOpen()) toggle.focus({ preventScroll: true });
+        }
+        function paint() {
+          if (selecting && !busy && searchOpen()) {
+            selecting = false;
+            anchor = null;
+            message = '';
+            selected.clear();
+          }
+          if (!disposed) mountToggle();
+          const header = document.querySelector('[data-sidebar-workspace-header]');
+          for (const tree of document.querySelectorAll('[data-sidebar-list-area] [role=tree]'))
+            tree.classList.toggle('dsh-sd-multi-list', !!selecting);
+          const list = selecting ? rows() : [];
+          const scope = selecting ? members() : new Set();
+          const workspaceTips = paintWorkspaces(scope);
+          const ids = new Set(list.map(key).filter((id) => scope.has(id)));
+          if (!busy) for (const id of selected) if (!scope.has(id)) selected.delete(id);
+          const hidden = [...selected].filter((id) => !ids.has(id)).length;
+          for (const el of document.querySelectorAll('[data-sd-pick]'))
+            if (!list.includes(el) || !ids.has(key(el))) {
+              el.querySelector('[data-sd-check]')?.remove();
+              el.removeAttribute('data-sd-pick');
+              el.removeAttribute('aria-checked');
+            }
+          if (mountedHeader && (!selecting || header !== mountedHeader)) {
+            mountedHeader.classList.remove('dsh-sd-inline-header');
+            mountedHeader = null;
+          }
+          if (!selecting || !header) {
+            bar.remove();
+            return;
+          }
+          for (const el of list)
+            if (ids.has(key(el))) {
+              const checked = selected.has(key(el));
+              el.dataset.sdPick = checked ? 'yes' : 'no';
+              el.setAttribute('aria-checked', String(checked));
+              let box = el.querySelector('[data-sd-check]');
+              if (!box && el.firstElementChild) {
+                box = document.createElement('input');
+                box.type = 'checkbox';
+                box.className = 'dsh-sd-checkbox';
+                box.dataset.sdCheck = '';
+                box.tabIndex = -1;
+                el.firstElementChild.append(box);
+              }
+              if (box) {
+                box.checked = checked;
+                box.disabled = busy;
+                const id = key(el);
+                box.setAttribute('aria-label', el.getAttribute('aria-label') || id);
+                let range = false;
+                box.onpointerdown = box.onmousedown = box.onkeydown = (e) => e.stopPropagation();
+                box.onclick = (e) => {
+                  e.stopPropagation();
+                  range = e.shiftKey;
+                };
+                box.onchange = () => {
+                  if (
+                    !selecting ||
+                    busy ||
+                    dialogStore.getSnapshot() ||
+                    key(el) !== id ||
+                    !rows().includes(el) ||
+                    !members().has(id)
+                  ) {
+                    paint();
+                    return;
+                  }
+                  pick(id, range, box.checked);
+                };
+              }
+            }
+          mountedHeader = header;
+          header.classList.add('dsh-sd-inline-header');
+          if (bar.parentElement !== header) {
+            header.append(bar);
+            if (document.activeElement === toggle) all.focus?.({ preventScroll: true });
+          }
+          all.disabled = busy || !scope.size;
+          all.checked = scope.size > 0 && selected.size === scope.size;
+          all.indeterminate = selected.size > 0 && !all.checked;
+          const allLabel = all.checked
+            ? tBound('batch.clearAll')
+            : tr(
+                `全选 ${scope.size} 个会话（含未展开项）`,
+                `Select all ${scope.size} sessions, including collapsed rows`,
+              );
+          all.setAttribute('aria-label', allLabel);
+          const label =
+            message && !busy
+              ? tr(`未完成 ${selected.size}`, `Pending ${selected.size}`)
+              : tr(`已选 ${selected.size}`, `${selected.size} selected`);
+          if (count.textContent !== label) count.textContent = label;
+          const hint =
+            message ||
+            (searching()
+              ? tr('清除搜索后可多选', 'Clear search to select sessions')
+              : hidden && !busy
+                ? tr(`含 ${hidden} 项未展开`, `Includes ${hidden} collapsed`)
+                : '');
+          if (note.textContent !== hint) note.textContent = hint;
+          note.hidden = !hint;
+          showTips([
+            [bar, instructions()],
+            [all, allLabel],
+            ...(hint
+              ? [
+                  [count, hint],
+                  [note, hint],
+                ]
+              : []),
+            ...workspaceTips,
+          ]);
+          for (const b of bar.querySelectorAll('button')) b.disabled = busy;
+          cancel.disabled = busy;
+          del.disabled = busy || !selected.size;
+          archive.disabled =
+            busy || ![...selected].some((id) => !ws.list.getSnapshot().archivedSessionIds.includes(id));
+        }
+        function pick(id, range = false, checked = !selected.has(id)) {
+          if (busy) return;
+          const scope = members();
+          if (!scope.has(id)) return;
+          if (!selecting && range)
+            anchor =
+              rows()
+                .find((r) => r.getAttribute('aria-selected') === 'true')
+                ?.dataset.rowKey.slice(8) || null;
+          selecting = true;
+          message = '';
+          const ids = [
+            ...new Set(
+              rows()
+                .map(key)
+                .filter((k) => scope.has(k)),
+            ),
+          ];
+          const a = ids.indexOf(anchor),
+            b = ids.indexOf(id);
+          const span = range && a >= 0 && b >= 0;
+          for (const k of span ? ids.slice(Math.min(a, b), Math.max(a, b) + 1) : [id]) {
+            if (checked) selected.add(k);
+            else selected.delete(k);
+          }
+          if (!span) anchor = id;
+          paint();
+        }
+        function intercept(e) {
+          if (searchOpen()) return;
+          // Checkbox input fires before change. Repainting here would undo the
+          // browser's checked state before all.onchange can consume it.
+          if (e.type === 'input') {
+            if (selecting && e.target.type === 'text' && e.target.closest?.('[data-sidebar-workspace-header]'))
+              paint();
+            return;
+          }
+          if (
+            e.key === 'Escape' &&
+            selecting &&
+            !busy &&
+            !dialogStore.getSnapshot() &&
+            !document.querySelector('[role=menu]')
+          ) {
+            e.preventDefault();
+            e.stopPropagation();
+            exit();
+            return;
+          }
+          const row = e.target.closest?.(sel);
+          if (
+            !row ||
+            (!selecting && !e.ctrlKey && !e.metaKey && !e.shiftKey) ||
+            e.target.closest('button,input,a') ||
+            dialogStore.getSnapshot()
+          )
+            return;
+          if (e.type === 'keydown' && ![' ', 'Enter'].includes(e.key)) return;
+          if (e.button != null && e.button !== 0) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.type === 'click' || (e.type === 'keydown' && !e.repeat)) pick(key(row), e.shiftKey);
+        }
+        const events = ['click', 'mousedown', 'dragstart', 'dblclick', 'keydown', 'input'];
+        for (const name of events) document.addEventListener(name, intercept, true);
+        const observer = new MutationObserver((changes) => {
+          if (
+            !disposed &&
+            changes.some(
+              (c) =>
+                c.target.closest?.('[data-sidebar-list-area],[data-sidebar-workspace-header]') ||
+                [...c.addedNodes].some(
+                  (n) =>
+                    n.matches?.('[data-sidebar-workspace-header]') ||
+                    n.querySelector?.('[data-sidebar-workspace-header]'),
+                ),
+            )
+          )
+            paint();
+        });
+        observer.observe(document.body, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['data-row-key', 'aria-expanded', 'tabindex'],
+        });
+        const refresh = () => {
+          if (selecting && !disposed) paint();
+        };
+        const subscriptions = [ws.list, ctx.sessions.list].map((s) => s.subscribe(refresh));
+        mountToggle();
+        return () => {
+          observer.disconnect();
+          for (const off of subscriptions) off();
+          for (const name of events) document.removeEventListener(name, intercept, true);
+          exit();
+          toggle.remove();
+          showTips([]);
+        };
+      }, 'session-delete: sidebar selection');
+
       ctx.effect(function () {
         return ctx.contextMenus.register({
           id: 'session-delete.workspace-cleanup',
@@ -2908,7 +3493,7 @@ window.__ModuleLoader__.load({
       /* ---- test seam (harmless in production; used by test/client.test.mjs) ---- */
       if (typeof globalThis !== 'undefined' && globalThis.__dshSessionDeleteTest) {
         globalThis.__dshSessionDeleteTest.instance = {
-          stores: { dialog: dialogStore, toast: toastStore, trashRevision },
+          stores: { dialog: dialogStore, toast: toastStore, trashRevision, selectionTips },
           api,
           openDeleteDialog,
           openBatchDialog,

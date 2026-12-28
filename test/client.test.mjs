@@ -66,6 +66,7 @@ function makeReactMock() {
   return {
     Fragment,
     createElement,
+    forwardRef: render => render,
     useState: (...args) => hook('state', ...args),
     useEffect: (...args) => hook('effect', ...args),
     useLayoutEffect: (...args) => hook('effect', ...args),
@@ -84,11 +85,16 @@ const mod = definition.factory((name) => {
   requiredNames.push(name);
   if (name === 'react') return reactMock;
   if (name === 'react-dom') return reactDomMock;
+  if (name === '@deepseek-ai/dsh-client-ui-primitives/client') return {
+    Tooltip({ label, children }) {
+      return reactMock.createElement('span', { 'data-tooltip': label }, children);
+    },
+  };
   throw new Error('unexpected require: ' + name);
 });
 const hook = globalThis.__dshSessionDeleteTest;
 
-assert.deepEqual(requiredNames, ['react', 'react-dom'], 'factory may only require react and react-dom');
+assert.deepEqual(requiredNames, ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives/client']);
 assert.ok(hook, 'test hook must be exposed after factory()');
 
 /* ------------------------------------------------------------------ *
@@ -1348,6 +1354,161 @@ await test('apply: locale, style injection and cleanup', () => {
   assert.equal(env.state.slotInjections.length, 4);
 });
 
+await test('sidebar: toolbar selection in flat and collapsed views, range, filters, search and confirmation', () => {
+  const { ctx, doc, state } = createFakeCtx();
+  const saved = ['document', 'MutationObserver', 'localStorage'].map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  const listeners = {};
+  const create = doc.createElement;
+  doc.createElement = tag => ({ ...create(tag), dataset: {}, children: [],
+    append(...nodes) { this.children.push(...nodes); },
+    after(el) { this.nextElementSibling = el; },
+    querySelectorAll(tag) { return this.children.filter(n => n.tagName === tag.toUpperCase()); },
+  });
+  const search = { type:'text', value: '', closest: () => header };
+  const slot = { ...doc.createElement('div'), contains: el => el === search };
+  const classes=new Set();
+  const header = { ...doc.createElement('div'), children: [slot], querySelector: () => search,
+    classList:{ add:k=>classes.add(k),remove:k=>classes.delete(k) },
+    append(el){this.bar=el;el.parentElement=this;el.remove=()=>{this.bar=null;el.parentElement=null}} };
+  const tree = { classList: { toggle() {} } };
+  const rows = ['a', 'b', 'c'].map(id => ({
+    dataset: { rowKey: 'session:' + id }, getClientRects: () => [1],
+    getAttribute: () => String(id === 'a'), setAttribute() {}, querySelector() { return this.firstElementChild.box; },
+    firstElementChild: { append(box) { this.box = box; } },
+    closest: s => s.includes('treeitem') ? rows.find(r => r.dataset.rowKey === 'session:' + id) : null,
+  }));
+  let visible = rows, archivedFilter = 'default', groups=[];
+  const workspaceRow = id => ({
+    dataset:{rowKey:'workspace:'+id}, matches:()=>true,
+    querySelector(){return this.box},prepend(el){this.box=el;el.remove=()=>{this.box=null}},
+  });
+  doc.querySelector = s => s.includes('input[') ? search : s.includes('workspace-header') ? header : s.includes('role=tree]') ? tree : null;
+  doc.querySelectorAll = s => s.includes('workspace:')?groups:s==='[data-sd-workspace]'?groups.map(g=>g.box).filter(Boolean):s.includes('treeitem') ? visible : s.includes('role=tree]') ? [tree] : [];
+  doc.addEventListener = (name, fn) => { listeners[name] = fn; };
+  const byId = { a:{}, b:{}, c:{}, hidden:{}, old:{}, blank:{blank:true}, child:{origin:'subagent'}, side:{origin:'side'} };
+  ctx.sessions.list.getSnapshot = () => ({ ids: Object.keys(byId), byId });
+  ctx.get = name => name === 'workspaces' ? {
+    list: { getSnapshot: () => ({ items:[{workspaceId:'x',sessionIds:['a','hidden','child','old','a']},{workspaceId:'y',sessionIds:['b','blank','side']},{workspaceId:'z',sessionIds:[]}],archivedSessionIds:['old'] }), subscribe: () => () => {} },
+    archiveSession: () => assert.fail('unexpected archive'),
+  } : undefined;
+  const click = (target, modifiers) => listeners.click({ type:'click', target, ...modifiers, preventDefault(){}, stopPropagation(){} });
+  try {
+    Object.defineProperty(globalThis, 'localStorage', { configurable:true, value:{ getItem: () => JSON.stringify({ archivedFilter }) } });
+    globalThis.document = doc;
+    let onMutation;
+    globalThis.MutationObserver = class { constructor(fn){onMutation=fn} observe() {} disconnect() {} };
+    mod.apply(ctx);
+    const toggle = slot.nextElementSibling;
+    const tips=()=>hook.instance.stores.selectionTips.getSnapshot();
+    assert.equal(toggle.title, undefined);
+    assert.equal(toggle.attributes['aria-label'], '多选会话');
+    assert.deepEqual(tips(), [[toggle,'多选会话']]);
+    toggle.remove=()=>{slot.nextElementSibling=null};
+    const expandSearch=open=>{search.tabIndex=open?0:-1;onMutation([{target:search,addedNodes:[]}])};
+    expandSearch(true);
+    assert.deepEqual(tips(), []);
+    assert.equal(slot.nextElementSibling,null);
+    click(rows[0], {ctrlKey:true});
+    assert.equal(header.nextElementSibling,undefined);
+    expandSearch(false);
+    assert.equal(slot.nextElementSibling,toggle);
+    toggle.onclick();
+    assert.ok(classes.has('dsh-sd-inline-header'));
+    assert.equal(header.nextElementSibling,undefined);
+    const [all, count, archive, del, cancel, note] = header.bar.children;
+    assert.equal(all.type, 'checkbox');
+    assert.equal(count.textContent, '已选 0');
+    const checkRow = (row, checked, shiftKey = false) => {
+      const box = row.firstElementChild.box;
+      box.closest = selector => selector.includes('treeitem') ? row : box;
+      box.checked = checked;
+      click(box, { shiftKey });
+      box.onclick({ shiftKey, stopPropagation() {} });
+      listeners.input({type:'input',target:box});
+      assert.equal(box.checked,checked);
+      box.onchange();
+      assert.equal(box.checked,checked);
+      assert.equal(row.dataset.sdPick,checked?'yes':'no');
+    };
+    checkRow(rows[0],true);
+    assert.equal(count.textContent,'已选 1');
+    del.onclick();
+    assert.deepEqual(hook.instance.stores.dialog.getSnapshot().request.initialIds,['a']);
+    hook.instance.actions.closeDialog();
+    checkRow(rows[2],true,true);
+    assert.equal(rows[1].firstElementChild.box.checked,true);
+    checkRow(rows[2],false,true);
+    assert.equal(count.textContent,'已选 0');
+    checkRow(rows[1],true);
+    checkRow(rows[1],false);
+    assert.equal(del.disabled,true);
+    cancel.onclick();
+    assert.ok(!classes.has('dsh-sd-inline-header'));
+    assert.equal(header.bar,null);
+    toggle.onclick();expandSearch(true);
+    assert.equal(header.bar,null);
+    assert.equal(slot.nextElementSibling,null);
+    expandSearch(false);
+    click(rows[0], {ctrlKey:true});
+    assert.equal(all.indeterminate, true);
+    click(rows[2], {shiftKey:true});
+    assert.equal(count.textContent, '已选 3');
+    click(rows[1], {ctrlKey:true});
+    assert.equal(count.textContent, '已选 2');
+    all.closest=()=>header;
+    const check = value => {
+      all.checked=value;
+      listeners.input({type:'input',target:all});
+      assert.equal(all.checked,value,'input must not reset checkbox before change');
+      all.onchange();
+    };
+    check(true);
+    assert.equal(count.textContent, '已选 4');
+    assert.equal(note.textContent, '含 1 项未展开');
+    assert.equal(all.attributes['aria-label'],tips()[1][1]);
+    assert.deepEqual(tips().slice(2),[[count,note.textContent],[note,note.textContent]]);
+    for (const [el] of tips()) assert.equal(el.title,undefined);
+    assert.equal(all.indeterminate, false);
+    check(false);
+    assert.equal(del.disabled, true);
+    visible = [];
+    archivedFilter = 'only'; check(true);
+    assert.equal(count.textContent, '已选 1');
+    assert.equal(archive.disabled, true);
+    archivedFilter = 'show'; check(true);
+    assert.equal(count.textContent, '已选 5');
+    search.value = 'abc'; listeners.input({type:'input', target:search});
+    assert.equal(all.disabled, true);
+    assert.equal(count.textContent, '已选 0');
+    del.onclick();
+    assert.equal(hook.instance.stores.dialog.getSnapshot(), null);
+    search.value = ''; archivedFilter = 'default'; check(true);
+    assert.equal(note.textContent, '含 4 项未展开');
+    groups=['x','y','z',''].map(workspaceRow);
+    check(false);
+    const [x,y,z,other]=groups.map(g=>g.box);
+    assert.equal(z.disabled,true);
+    const change=(el,value)=>{el.checked=value;el.onchange()};
+    change(x,true);assert.equal(count.textContent,'已选 2');
+    change(y,true);assert.equal(count.textContent,'已选 3');
+    change(x,false);assert.equal(count.textContent,'已选 1');assert.equal(y.checked,true);
+    visible=rows;click(rows[0]);assert.equal(x.indeterminate,true);
+    change(x,true);assert.equal(x.indeterminate,false);assert.equal(x.checked,true);
+    change(other,true);assert.equal(all.checked,true);
+    change(y,false);assert.equal(count.textContent,'已选 3');
+    del.onclick();
+    const dialog = hook.instance.stores.dialog.getSnapshot();
+    assert.equal(dialog.type, 'batch');
+    assert.deepEqual(dialog.request.initialIds, ['a','hidden','c']);
+  } finally {
+    for (const item of state.cleanups.slice().reverse()) item.disposer();
+    for (const [k, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, k, descriptor);
+      else delete globalThis[k];
+    }
+  }
+});
+
 await test('apply: slot registrations (icon, overlay, main, sidebar.panellist)', () => {
   const env = setupClient();
   try {
@@ -2567,6 +2728,45 @@ await test('render: blocker disables confirm; plan failure shows alert and retry
   } finally {
     r2.renderer.unmount();
     r2.env.cleanup();
+    if (previousFetch === undefined) delete globalThis.fetch; else globalThis.fetch = previousFetch;
+  }
+});
+
+await test('render: sidebar plans only picked IDs; submit exactly the checked eligible rows', async () => {
+  const previousFetch = globalThis.fetch;
+  const captured = captureFetch(({ body }) => {
+    if (body.op === 'listTrash') return makeResponse({ body: { ok: true, value: { batches: [] } } });
+    if (body.op === 'plan') return makeResponse({ body: { ok: true, value: {
+      sessionId: body.sessionId, title: body.sessionId, canDelete: body.sessionId !== 'blocked',
+    } } });
+    if (body.op === 'deleteBatch') return makeStreamResponse({ chunks: [
+      '{"type":"item","sessionId":"b","ok":true,"batchId":"trash"}\n{"type":"done","deleted":1,"failed":0}',
+    ] });
+    throw new Error('unexpected op ' + body.op);
+  });
+  globalThis.fetch = captured.fetchImpl;
+  const r = setupRenderEnv();
+  try {
+    r.renderer.render();
+    await r.renderer.flush();
+    r.env.instance.openBatchDialog({workspaceId:'sidebar-selection', initialIds:['a','blocked','b','a']});
+    await r.renderer.flush();
+    const calls = op => captured.calls.filter(c => c.body.op === op).map(c => c.body);
+    assert.deepEqual(calls('plan').map(c => c.sessionId), ['a','blocked','b']);
+    assert.deepEqual(calls('workspacePlan'), []);
+    const dialog = () => hostOne(r.renderer.root, n => n.props.role === 'dialog');
+    const boxes = () => hostAll(dialog(), n => n.props.type === 'checkbox');
+    assert.deepEqual(boxes().map(n => n.props.checked), [true,false,true]);
+    assert.equal(boxes()[1].props.disabled,true);
+    toggleCheckbox(boxes()[0]);
+    await r.renderer.flush();
+    assert.deepEqual(boxes().map(n => n.props.checked), [false,false,true]);
+    assert.deepEqual(calls('deleteBatch'), []);
+    clickText(dialog(), 'BUTTON', '移入回收站（1）');
+    await r.renderer.flush();
+    assert.deepEqual(calls('deleteBatch').map(c => c.sessionIds), [['b']]);
+  } finally {
+    r.renderer.unmount(); r.env.cleanup();
     if (previousFetch === undefined) delete globalThis.fetch; else globalThis.fetch = previousFetch;
   }
 });
