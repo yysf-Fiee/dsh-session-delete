@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-为 DeepSeek Harness（DSH）补上「删除会话」：入口、弹窗、按钮、Toast、回收站页面都按原生界面与官方扩展点实现。
+为 DeepSeek Harness（DSH）补上「删除会话」与可恢复的回收站。
 
 仓库：<https://github.com/yysf-Fiee/dsh-session-delete>
 
@@ -13,6 +13,14 @@
 - **侧栏「回收站」面板**：与原生「插件」「自动化任务」同族的独立管理面板。
 
 > 适用于 DSH `0.3.0-rc.2`（`engines.dsh: ^0.3.0-rc.2`）；在 Desktop profile 的 Web GUI 上设计与验证。真实 GUI 验收记录见 [`docs/GUI-ACCEPTANCE.md`](docs/GUI-ACCEPTANCE.md)。
+
+## 侧栏多选（实验性 Web 扩展）
+
+点击侧栏标题旁的多选按钮，或用 Ctrl / Cmd 单击会话。单击行或复选框切换选择；Shift 单击按当前已显示的行顺序跨组连续选择或取消选择。Esc、取消或打开搜索会退出多选。
+
+工作区复选框支持全选、部分选中和取消全选。顶部全选覆盖当前归档筛选下的所有可选主会话，**包括折叠和未加载到列表中的行**，不局限于可见范围。顶部单独提示未展开的已选数。归档另行确认，不停止活动会话。删除先逐项预检，确认窗口中可再次调整，仅提交最后勾选且允许删除的会话。
+
+这个入口依赖 Web 侧栏的树行标记和归档筛选存储格式，并非稳定的行插槽 API；缺少相应标记时请使用原有右键菜单。下方旧版截图不包含本扩展。
 
 ## 界面截图（真实 DSH Desktop）
 
