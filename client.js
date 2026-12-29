@@ -945,7 +945,7 @@ window.__ModuleLoader__.load({
     const CSS = `
 .dsh-sd-inline-header { position:relative; }
 .dsh-sd-inline-header > :not(.dsh-sd-multi-bar) { visibility:hidden!important; pointer-events:none!important; }
-.dsh-sd-multi-bar { position:absolute; inset:0; display:flex; align-items:center; flex-wrap:nowrap; gap:3px; padding:0 6px 0 12px; color:var(--dsw-alias-label-primary); font-size:12px; white-space:nowrap; overflow-x:auto; }
+.dsh-sd-multi-bar { position:absolute; inset:0; display:flex; align-items:center; flex-wrap:nowrap; gap:3px; border-left:var(--dsh-sidebar-paint-inset,3px) solid transparent; padding:0 6px 0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px)); color:var(--dsw-alias-label-primary); font-size:12px; white-space:nowrap; overflow-x:auto; }
 .dsh-sd-multi-bar button { padding:0 4px; flex:none; order:1; }
 .dsh-sd-multi-bar strong { margin-left:3px; font-weight:500; }
 .dsh-sd-multi-note { color:var(--dsw-alias-label-secondary); overflow:hidden; text-overflow:ellipsis; min-width:0; }
@@ -953,9 +953,10 @@ window.__ModuleLoader__.load({
 .dsh-sd-multi-list [data-sd-pick] { cursor:pointer; user-select:none; }
 .dsh-sd-multi-list input[data-sd-workspace] { flex:none; margin:0 6px 0 0; cursor:pointer; }
 .dsh-sd-multi-list input[data-sd-workspace]:disabled { cursor:default; opacity:.45; }
-.dsh-sd-multi-list [data-sd-pick] > :first-child { position:relative; }
+.dsh-sd-multi-list [data-sd-pick] { position:relative; }
+.dsh-sd-multi-list [data-sd-pick] > :first-child { position:static; }
 .dsh-sd-multi-list [data-sd-pick] > :first-child > :not(.dsh-sd-checkbox) { visibility:hidden; }
-.dsh-sd-multi-list input[data-sd-check] { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); pointer-events:none; }
+.dsh-sd-multi-list input[data-sd-check] { position:absolute; top:50%; left:calc(var(--dsh-sidebar-row-padding, 12px) - var(--dsh-sidebar-paint-inset, 3px) + var(--dsh-workspace-indent, 0px)); transform:translateY(-50%); pointer-events:none; }
 .dsh-sd-multi-toggle { display:inline-flex; align-items:center; justify-content:center; flex:none; width:28px; height:28px; padding:0; border:0; border-radius:var(--dsw-radius-sm,8px); background:transparent; color:var(--dsw-alias-label-secondary); cursor:pointer; }
 .dsh-sd-multi-toggle:hover,.dsh-sd-multi-toggle[aria-pressed=true] { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary); }
 .dsh-sd-multi-list [data-sd-pick=yes] { background:var(--dsw-alias-interactive-bg-hover); }

@@ -3198,6 +3198,16 @@ await test('render: busy modal locks Esc/mask, keeps focus inside, recovers afte
   }
 });
 
+await test('style: all/workspace/session checkboxes share one content-left anchor', async () => {
+  // The top bar and the DSH tree rows must use the same transparent paint-inset
+  // border + row padding so the checkboxes line up across desktop and phone DPRs.
+  assert.ok(source.includes('.dsh-sd-multi-bar { position:absolute; inset:0; display:flex; align-items:center; flex-wrap:nowrap; gap:3px; border-left:var(--dsh-sidebar-paint-inset,3px) solid transparent; padding:0 6px 0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));'));
+  assert.ok(source.includes('.dsh-sd-multi-list [data-sd-pick] { position:relative; }'));
+  assert.ok(source.includes('.dsh-sd-multi-list [data-sd-pick] > :first-child { position:static; }'));
+  assert.ok(source.includes('.dsh-sd-multi-list input[data-sd-check] { position:absolute; top:50%; left:calc(var(--dsh-sidebar-row-padding, 12px) - var(--dsh-sidebar-paint-inset, 3px) + var(--dsh-workspace-indent, 0px)); transform:translateY(-50%); pointer-events:none; }'));
+  assert.ok(!source.includes('left:50%; transform:translate(-50%,-50%); pointer-events:none;'), 'slot-centered session checkbox rule must be gone');
+});
+
 /* ------------------------------------------------------------------ *
  * 8. End state
  * ------------------------------------------------------------------ */
